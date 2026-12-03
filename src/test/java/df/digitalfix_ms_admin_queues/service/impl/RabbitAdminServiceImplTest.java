@@ -1,7 +1,10 @@
 package df.digitalfix_ms_admin_queues.service.impl;
 
+import df.digitalfix_ms_admin_queues.config.TopologiaDePrueba;
+import df.digitalfix_ms_admin_queues.config.TopologiaRabbitProperties;
 import df.digitalfix_ms_admin_queues.dto.BindingRequestDTO;
 import df.digitalfix_ms_admin_queues.dto.ExchangeRequestDTO;
+import df.digitalfix_ms_admin_queues.dto.QueueInitializeResponseDTO;
 import df.digitalfix_ms_admin_queues.dto.QueueRequestDTO;
 import df.digitalfix_ms_admin_queues.exception.ProtectedResourceException;
 import df.digitalfix_ms_admin_queues.exception.ResourceAlreadyExistsException;
@@ -34,14 +37,18 @@ class RabbitAdminServiceImplTest {
 
     private RabbitAdmin rabbitAdmin;
     private RabbitTemplate rabbitTemplate;
+    private RabbitManagementClient managementClient;
+    private TopologiaRabbitProperties topologia;
     private RabbitAdminServiceImpl servicio;
 
     @BeforeEach
     void setUp() {
         rabbitAdmin = mock(RabbitAdmin.class);
         rabbitTemplate = mock(RabbitTemplate.class);
+        managementClient = mock(RabbitManagementClient.class);
+        topologia = TopologiaDePrueba.cargar();
         when(rabbitAdmin.getRabbitTemplate()).thenReturn(rabbitTemplate);
-        servicio = new RabbitAdminServiceImpl(rabbitAdmin);
+        servicio = new RabbitAdminServiceImpl(rabbitAdmin, managementClient, topologia);
         ReflectionTestUtils.setField(servicio, "protectedResources", List.of("q.cmd.*", "cmd.*"));
     }
 
@@ -150,5 +157,46 @@ class RabbitAdminServiceImplTest {
         assertThatThrownBy(() -> servicio.removeBinding(new BindingRequestDTO("q.cmd.email", "cmd.direct", "email.send")))
                 .isInstanceOf(ProtectedResourceException.class);
         verify(rabbitAdmin, never()).removeBinding(any());
+    }
+
+    @Test
+    void inicializaTopologiaCuandoFaltanRecursos() {
+        exchangeExiste(false);
+        when(rabbitAdmin.getQueueProperties(anyString())).thenReturn(null);
+
+        QueueInitializeResponseDTO respuesta = servicio.initializeTopology();
+
+        verify(rabbitAdmin).initialize();
+        assertThat(respuesta.isCreated()).isTrue();
+        assertThat(respuesta.getExchanges()).containsExactly("cmd.direct", "cmd.topic", "cmd.dead.dlx");
+        assertThat(respuesta.getQueues()).containsExactlyInAnyOrder(
+                "q.cmd.email", "q.cmd.dispatch", "q.cmd.report",
+                "q.cmd.email.dlq", "q.cmd.dispatch.dlq", "q.cmd.report.dlq");
+        assertThat(respuesta.getBindings()).hasSize(9);
+    }
+
+    @Test
+    void inicializaTopologiaDeFormaIdempotenteCuandoYaExiste() {
+        exchangeExiste(true);
+        when(rabbitAdmin.getQueueProperties(anyString())).thenReturn(new Properties());
+
+        QueueInitializeResponseDTO respuesta = servicio.initializeTopology();
+
+        verify(rabbitAdmin).initialize();
+        assertThat(respuesta.isCreated()).isFalse();
+    }
+
+    @Test
+    void delegaConsultaDeColasExchangesYBindingsAlManagementClient() {
+        when(managementClient.listQueues()).thenReturn(List.of(java.util.Map.of("name", "q.cmd.email")));
+        when(managementClient.listExchanges()).thenReturn(List.of(java.util.Map.of("name", "cmd.direct")));
+        when(managementClient.listBindings()).thenReturn(List.of(java.util.Map.of("routing_key", "email.send")));
+
+        assertThat(servicio.listQueues()).hasSize(1);
+        assertThat(servicio.listExchanges()).hasSize(1);
+        assertThat(servicio.listBindings()).hasSize(1);
+        verify(managementClient).listQueues();
+        verify(managementClient).listExchanges();
+        verify(managementClient).listBindings();
     }
 }

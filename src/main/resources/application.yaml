@@ -41,11 +41,49 @@ spring:
         retry:
           enabled: false
 
+  # Configuración de Conexión a Apache Kafka (administración centralizada de tópicos)
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    admin:
+      fail-fast: false
+
+kafka:
+  default-replicas: ${KAFKA_DEFAULT_REPLICAS:1}
+  admin:
+    request-timeout-ms: ${KAFKA_ADMIN_REQUEST_TIMEOUT_MS:5000}
+  topics:
+    - name: workorders.events
+      partitions: 3
+      replicas: ${KAFKA_DEFAULT_REPLICAS:1}
+      configs:
+        cleanup.policy: delete
+        retention.ms: "604800000"
+    - name: audit.timeline
+      partitions: 3
+      replicas: ${KAFKA_DEFAULT_REPLICAS:1}
+      configs:
+        cleanup.policy: compact,delete
+        retention.ms: "2592000000"
+    - name: workorders.events.DLT
+      partitions: 3
+      replicas: ${KAFKA_DEFAULT_REPLICAS:1}
+      configs:
+        cleanup.policy: delete
+        retention.ms: "1209600000"
+    - name: workorders.events.DLT-report
+      partitions: 3
+      replicas: ${KAFKA_DEFAULT_REPLICAS:1}
+      configs:
+        cleanup.policy: delete
+        retention.ms: "1209600000"
+
 app:
   admin:
-    # Recursos del sistema (los declara TopologiaRabbitConfig): no se pueden borrar ni desvincular por la API.
+    # Recursos del sistema (administrados centralmente por ms-admin-queues): no se pueden borrar ni desvincular por la API.
     # Nombres exactos o prefijos terminados en '*'.
-    protected-resources: ${ADMIN_PROTECTED_RESOURCES:q.cmd.*,cmd.*}
+    protected-resources: ${ADMIN_PROTECTED_RESOURCES:q.cmd.*,cmd.*,workorders.events*,audit.timeline}
+    # URL de la API HTTP de RabbitMQ Management (puerto 15672) para listar colas, exchanges y bindings.
+    management-url: ${RABBITMQ_MANAGEMENT_URL:http://${RABBITMQ_HOST:localhost}:${RABBITMQ_MANAGEMENT_PORT:15672}}
 
   # -------------------------------------------------------------------
   # Topología RabbitMQ (caso, sección 8): única fuente de nombres de colas, exchanges y routing keys
@@ -93,6 +131,11 @@ app:
     # Espera máxima de la confirmación del broker al publicar un evento
     publicacion:
       confirm-timeout: 5s
+
+digitalfix:
+  # ms-user: fuente del rol de negocio (USUARIOS/ROLES) para la autorización por rol.
+  ms-user:
+    url: ${MS_USER_URL:http://localhost:8082}
 
 # Documentación OpenAPI / Swagger UI: http://localhost:8084/swagger-ui.html
 springdoc:
